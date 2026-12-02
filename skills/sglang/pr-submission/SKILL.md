@@ -1,6 +1,6 @@
 ---
 name: sglang-pr-submission
-description: 向 sgl-project/sglang 提交外部贡献 PR 并推动到 merge 的实战流程——PR 描述怎么写才能过 BBuf review agent 的预审、性能 PR 要准备哪些数据、在 Slack #pull-requests 怎么触发 agent、CI 红了哪些可以忽略、GPU 资源池卡住时怎么办。在准备、提交、跟进 sglang PR，或 PR 卡在 review/CI/merge 时使用。
+description: 向 sgl-project/sglang 提交外部贡献 PR 并推动到 merge 的实战流程——PR 描述怎么写才能过 BBuf review agent 的预审、性能 PR 要准备哪些数据、Fix PR 提交前怎么查重和本机验证、在 Slack #pull-requests 怎么触发 agent、CI 红了哪些可以忽略（含 main 坏导致的 lint 红）、GPU 资源池卡住时怎么办。在准备、提交、跟进 sglang PR，或 PR 卡在 review/CI/merge 时使用。
 ---
 
 # sglang PR 提交与跟进
@@ -14,6 +14,21 @@ description: 向 sgl-project/sglang 提交外部贡献 PR 并推动到 merge 的
 - **数据放描述里，不放评论里。** Slack 侧 review agent 的预审只读 PR 描述：数据只贴在评论里时，GitHub 侧 agent 回了 "This covers the benchmark request"，Slack 侧 agent 仍然反复回 "before review, please add before/after numbers with hardware and workload"。把同样内容挪进描述后才通过。
 - 改描述用 `gh pr edit <N> --body-file <file>`，保留末尾 bot 维护的 `<!-- pr-states:start -->…<!-- pr-states:end -->` 块。
 - 改动涉及 `.github/CODEOWNERS` 里有 owner 的路径（如 `srt/managers`、`srt/mem_cache`）也不用逐个找 owner，见第 3 节"有 code owner 的 PR"。
+
+### `[Fix]` PR 提交前自检（2026-11 #51498、encoder abort 修复的经验）
+
+- **先查重，看 diff 而不是标题。** 按标题/关键词搜 PR 会漏：nixl `_prefetch_staging_reqs` 缺 `upto_tokens` 的修复藏在 BBuf 的大重构 PR #50803（"Fix silent failures and prune dead code…"）里，标题完全看不出来。对改动的函数名在开放 PR 的 diff 里 grep：
+  ```bash
+  gh pr diff <N> -R sgl-project/sglang | grep -E "^[-+].*<函数名或关键行>"
+  ```
+  候选 PR 用 `gh pr list --search "<模块> in:title"` 和"同文件近期开放 PR"两路收集；再用 cherry-pick 到对方 PR head 的方式试冲突（本机 git 版本旧，`merge-tree --write-tree` 不可用）。
+- **核实前提里的"默认值"**：调研笔记曾写"PD 默认开启 Optimistic Prefill"，实际 `optimistic_prefill_attempts` 默认 0。触发条件里每个开关都要去 `arg_groups/fields/*.py` / `environ.py` 查默认值。
+- **触发条件如实写**：PR 描述写清"需要什么配置/时序才触发、后果是什么"（崩溃 / 结果错 / 只是浪费算力）。只在当前不存在的参数下触发的（如单层 ≥1026 专家）定位为"对齐两条入口的不变量"，不要写成线上崩溃。
+- **本机验证（Mac arm64）**：
+  - 用 sglang 仓库的 `.venv/bin/python <test_file> [TestClass.test_name]`（venv 里没装 pytest；系统 python 没 torch）。
+  - 先确认新测试在 main 上失败：`git show origin/main:<file> > <file>` 跑一次，再 `git checkout HEAD -- <file>` 恢复。
+  - 部分测试类在 Mac 上因平台限制必挂（如 paged_experts disk tier 要求 x86-64、`os.posix_fallocate` 不存在）。不要据此写"全部通过"：在 main 的临时 worktree 里跑同一组测试，比较失败集合（`grep -E "^(ERROR|FAIL):" | sort` 后 `diff`），PR 里写"相对 main 无新增失败"。
+  - lint 用 `.venv/bin/ruff check`、`.venv/bin/ruff format --check`、`.venv/bin/isort --check-only`。CI 的 pre-commit 用的是 ruff format，不是 black。ruff check 报错先和 main 同文件对比，已有的不用管。
 
 ## 2. 性能 PR 要准备的数据
 
@@ -55,6 +70,7 @@ BBuf 的 review agent 负责预审、approve、等 CI、merge 的全流程，入
 - 领域非常集中的改动也有对应 oncall 自己接：PD/disaggregation 由 ShangmingCai approve+merge，hisparse 由 hzh0425，NPU 由 sglang-npu-bot。
 - 只有 BBuf agent 已 approve、CI 绿了但长时间不 merge 时，才去 ping **一个**对应领域的 Merge Oncall（名单见 `MAINTAINER.md`，例如 KV Cache: ispobock / xiezhq-hermann；Scheduler: hnyls2002）。
 - 未验证：BBuf agent 是否对所有 owner 路径都会 bypass；统计只看了已 merge 的 PR，没看卡住的。
+- 活跃 owner 会主动回：`paged_experts` 的 owner 是 `@N3mezis @BBuf`（所有 paged-experts PR 都由 BBuf merge），#51498 开出后约 1 小时 N3mezis 就回了 LGTM + 一个非阻塞建议（加 helper 统一定义）。这类小建议直接采纳：改代码 → 跑测试 → 新 commit 推送（不 force push）→ `gh pr edit --body-file` 同步 Modifications（保留 pr-states 块）→ 在 PR 里回复说明采纳在哪个 commit。
 
 ## 4. CI：哪些红色可以忽略
 
@@ -67,6 +83,13 @@ BBuf 的 review agent 负责预审、approve、等 CI、merge 的全流程，入
   - runner 环境问题，例如 AMD 的 "VRAM cleanup unsuccessful after 3 attempts"。
 - agent 会在 Slack 里标出 "CI failures look related to the change: …"，只有这种才需要修。
 - 判断失败是否和自己有关：拿日志里的报错和自己 diff 涉及的文件对照。
+- **lint 红了先看是不是 main 坏了。** lint 跑的是合入 main 后的 `pre-commit run --all-files`，main 上一个提交就能让所有 PR 的 lint 同时变红。例：2026-11-19 #50106 合入后，"regenerate python/sglang/cli/_commands/ from the Cookbook configs" 钩子在所有 PR 上失败，改动的是一堆无关模型的 JSON。判断方法：
+  ```bash
+  gh run view <run_id> -R sgl-project/sglang --log-failed | grep -E "\.\.\.\.Failed"   # 哪个钩子挂了
+  gh run list -R sgl-project/sglang --workflow lint.yml --branch main --limit 5 \
+    --json conclusion,createdAt,event --jq '.[]|"\(.createdAt[:16]) \(.event) \(.conclusion)"'
+  ```
+  main 的 push 也红、别的 PR 挂同一个钩子，就是 main 的问题：不要把钩子生成的无关文件提交进自己的 PR，等 main 修好后评论 `/rerun-failed-ci` 或随下一次推送重跑。给 BBuf 发 Slack 时顺带说明一句。
 
 ## 5. CI 卡在排队：判断资源池是否宕机
 
@@ -95,6 +118,37 @@ done | sort | tail -15
 - 租之前逐项核对文档要求的 VRAM、**主机内存**、磁盘，留出余量。2026-11 曾在 125 GB 内存的机器上跑要求 ≥128 GB 的配置，启动时内存打满、SSH 无响应，白花约 6 美元。
 - 部署后立刻打开 pod 的 Logs → System 看拉镜像进度。有进度就等；长时间没日志、没进展才 Stop。
 - SSH 公钥没加到账号时，可以在 Jupyter terminal 里把公钥追加到 `~/.ssh/authorized_keys`。
+
+### 优先用 API，不用浏览器点控制台
+
+用浏览器开 pod 要截图、找按钮、在 web terminal 里粘公钥，很费 token，也容易出错：2026-11-23 选中的 A40 在填表期间被抢光了。RunPod 有 REST API（`https://api.runpod.io/v2`；`rest.runpod.io` 这个域名不存在，DNS 直接返回 NXDOMAIN）和 CLI（`runpodctl`），整套流程可以在 shell 里做完。
+
+**一次性准备（用户本人做，Agent 不经手密钥）**
+1. 在控制台 Account → Credentials → API Keys（https://console.runpod.io/user/credentials?tab=api-key，不在 Settings 里）新建一个 key。权限只勾两项：REST API 下的 **Pods 读写**，以及 **Catalog 读**（用来查 GPU 型号）。其余全部不勾，GraphQL 和 Serverless 也不开。生成后保存到 `~/.runpod/api_key`（`chmod 600`）。不要贴进对话，也不要提交到仓库。浏览器的登录态拿不到 API key，这一步必须手动做一次。
+2. 账号里已登记的 SSH 公钥是 **`~/.ssh/id_rsa.pub`**（2026-11-23 用 API 核对过，新 pod 的 `PUBLIC_KEY` 环境变量就是它）。所以 ssh 时用 `-i ~/.ssh/id_rsa`，不用再进 web terminal 追加公钥。之前那次失败，是因为用了 `id_ed25519`。
+
+**从开 pod 到删 pod**：其中 `GET /pods` 已经用真实 key 验证过；创建和终止接口的字段还没实际调用过，第一次用时对照 https://docs.runpod.io/api-reference 核实一遍。
+
+```bash
+K=$(tr -d '[:space:]' < ~/.runpod/api_key); API=https://api.runpod.io/v2
+# 1. 建 pod：按偏好列出多张卡，前一张没货时自动换下一张，避免手点时被抢光
+curl -s -X POST $API/pods -H "Authorization: Bearer $K" -H 'Content-Type: application/json' -d '{
+  "name": "e2e", "imageName": "runpod/pytorch:2.1.0-cu1320-torch280-ubuntu2404",
+  "gpuTypeIds": ["NVIDIA A40", "NVIDIA GeForce RTX 4090"],
+  "gpuCount": 1, "containerDiskInGb": 50, "ports": ["22/tcp"]
+}' | tee pod.json                 # 记下 .id、实际分到的 GPU 和单价
+# 2. 轮询，直到 publicIp 和 22 端口的映射出现，然后 ssh root@<ip> -p <port>
+curl -s $API/pods/<id> -H "Authorization: Bearer $K" | jq '{desiredStatus, publicIp, portMappings, costPerHr}'
+# 3. 跑完：先把日志 scp 回本地，再直接删除（删除会连同容器盘一起清掉）
+curl -s -X DELETE $API/pods/<id> -H "Authorization: Bearer $K"
+```
+
+- 开 pod 会扣余额。Agent 必须先让用户确认卡型和单价，再开机。
+- `gpuTypeIds` 要用 API 认的全名（如 `NVIDIA GeForce RTX 4090`），不是控制台上显示的名字。不确定时先查可用的 GPU 类型列表。
+- 停机的 pod 仍然按磁盘计费，跑完一般直接终止，不用先 stop。pod 对象的 `actions` 字段会列出当前允许的操作，例如 `start` 和 `terminate`。
+- 已验证的列表字段有：`status`、`cost`（每小时）、`gpu.id`、`ssh`、`ports`。**不要把整个 pod 对象打印出来**：它的 `env` 里有 `JUPYTER_PASSWORD` 等明文密码，只取需要的字段。
+- 本机网络下 `api.runpod.io` 可以直接访问。
+- 只在 API 报错，或者需要看 Logs → System 里的拉镜像进度时，才退回浏览器。
 
 ### 源码安装 main（每次都按这个来，以下坑都已重复踩过）
 

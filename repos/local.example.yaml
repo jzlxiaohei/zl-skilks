@@ -1,0 +1,6 @@
+schema_version: 1
+repositories:
+  example-project:
+    path: /path/to/local/checkout
+  sglang:
+    path: /path/to/local/sglang

@@ -1,0 +1,9 @@
+schema_version: 1
+id: sglang
+name: SGLang
+repository: https://github.com/sgl-project/sglang.git
+
+# 本地路径由 repos/local.yaml 解析，不在 Git 中保存。
+repo_key: sglang
+primary_skill: skills/sglang/pr-submission/SKILL.md
+active_task: tasks/sglang/active/encoder-receiver-abort-order/CURRENT.md
