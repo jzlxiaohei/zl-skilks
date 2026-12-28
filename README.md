@@ -43,4 +43,4 @@ ln -s "$PWD/skills/sglang/pr-submission" \
   "$HOME/.cursor/skills/sglang-pr-submission"
 ```
 
-调研类 Skill 见 [`skills/research/README.md`](./skills/research/README.md)。
+调研类 Skill 见 [`skills/research/README.md`](./skills/research/README.md)，评测类 Skill 见 [`skills/evals/README.md`](./skills/evals/README.md)。
